@@ -33,6 +33,7 @@ def generar_centro_descargas():
             df.columns = df.columns.str.strip()
             df = df.fillna("")
 
+            # Convertir columnas datetime a YYYY-MM-DD
             for col in df.columns:
                 if pd.api.types.is_datetime64_any_dtype(df[col]):
                     df[col] = df[col].dt.strftime("%Y-%m-%d")
@@ -60,7 +61,7 @@ def generar_centro_descargas():
         if file.endswith(".json"):
             os.remove(os.path.join("data", file))
 
-    chunk_size = 15000  # Bloques de 15,000 registros (~10-12 MB cada uno)
+    chunk_size = 15000  # Bloques de 15,000 registros
     chunks = [
         datos_totales[i : i + chunk_size]
         for i in range(0, len(datos_totales), chunk_size)
@@ -82,7 +83,7 @@ def generar_centro_descargas():
         " carpeta /data/\n"
     )
 
-    # 4. Plantilla HTML/JS con restricción de rango de fechas en el calendario
+    # 4. Plantilla HTML/JS con Footer personalizado y normalización de fecha ISO
     html_template = """<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -124,6 +125,19 @@ def generar_centro_descargas():
         .pagination-btn:hover:not(:disabled) { background-color: #1e5a8a; color: white; border-color: #1e5a8a; }
         .pagination-btn:disabled { opacity: 0.5; cursor: not-allowed; }
         .pagination-btn.active { background-color: #1e5a8a; color: white; border-color: #1e5a8a; }
+        
+        .bottom-footer {
+            background-color: #1d5786;
+            border-radius: 14px;
+            padding: 14px 24px;
+            text-align: right;
+            color: #ffffff;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+            margin-top: 24px;
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
     </style>
 </head>
 <body>
@@ -182,6 +196,10 @@ def generar_centro_descargas():
                 <div class="flex items-center gap-1" id="paginationButtons"></div>
             </div>
         </div>
+
+        <footer class="bottom-footer">
+            Creado por: Ing. Henry Martinez
+        </footer>
     </div>
 
     <script>
@@ -197,14 +215,26 @@ def generar_centro_descargas():
         const urlParams = new URLSearchParams(window.location.search);
         const selectedInforme = urlParams.get('informe');
 
+        function normalizarFechaISO(val) {
+            if (!val) return '';
+            const str = String(val).trim().split(' ')[0];
+            if (str.includes('/')) {
+                const parts = str.split('/');
+                if (parts.length === 3) {
+                    if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+                    return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+                }
+            }
+            return str;
+        }
+
         window.onload = function() {
             const body = document.getElementById('tableBody');
             body.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-gray-500 font-medium"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Cargando fragmentos de información...</td></tr>';
 
-            // Cargar manifiesto y combinar todos los fragmentos
             fetch('data/manifest.json')
                 .then(res => {
-                    if (!res.ok) throw new Error("No se pudo cargar el archivo manifest.json");
+                    if (!res.ok) throw new Error("No se pudo cargar manifest.json");
                     return res.json();
                 })
                 .then(files => Promise.all(files.map(file => fetch(file).then(r => r.json()))))
@@ -218,7 +248,6 @@ def generar_centro_descargas():
                         }
                     }
 
-                    // Configurar detección de fechas y restricciones MIN / MAX en los calendarios
                     if (rawData.length > 0) {
                         const sample = rawData[0];
                         const posiblesColumnasFecha = ['Fecha Ejecucion', 'Fecha', 'FECHA', 'Fecha_Ejecucion', 'FECHA EJECUCION'];
@@ -226,25 +255,25 @@ def generar_centro_descargas():
 
                         if (dateColumnName) {
                             const baseDataset = selectedInforme ? rawData.filter(item => item.informe_id === selectedInforme) : rawData;
-                            const fechas = baseDataset
-                                .map(item => item[dateColumnName])
-                                .filter(f => f && f !== '')
+                            
+                            const fechasISO = baseDataset
+                                .map(item => normalizarFechaISO(item[dateColumnName]))
+                                .filter(f => f && f.length === 10)
                                 .sort();
                             
-                            if (fechas.length > 0) {
-                                const fechaMinima = fechas[0];
-                                const fechaMaxima = fechas[fechas.length - 1];
+                            if (fechasISO.length > 0) {
+                                const fechaMinima = fechasISO[0];
+                                const fechaMaxima = fechasISO[fechasISO.length - 1];
                                 
                                 ultimaFechaCorteGlobal = fechaMaxima;
 
-                                // Aplicar límites de selección en el selector de fechas HTML
                                 const inputInicio = document.getElementById('fechaInicio');
                                 const inputFin = document.getElementById('fechaFin');
 
-                                inputInicio.min = fechaMinima;
-                                inputInicio.max = fechaMaxima;
-                                inputFin.min = fechaMinima;
-                                inputFin.max = fechaMaxima;
+                                inputInicio.setAttribute('min', fechaMinima);
+                                inputInicio.setAttribute('max', fechaMaxima);
+                                inputFin.setAttribute('min', fechaMinima);
+                                inputFin.setAttribute('max', fechaMaxima);
                             }
                         }
                     }
@@ -253,8 +282,8 @@ def generar_centro_descargas():
                     body.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-gray-500 font-medium"><i class="fa-solid fa-filter mr-2"></i>Seleccione un período y presione "Consultar Datos" para cargar la información.</td></tr>';
                 })
                 .catch(error => {
-                    console.error("Error al cargar los fragmentos de data:", error);
-                    body.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-red-500 font-medium"><i class="fa-solid fa-triangle-exclamation mr-2"></i>Error al cargar los datos. Verifique que la carpeta /data/ existe en el repositorio.</td></tr>';
+                    console.error("Error al cargar data:", error);
+                    body.innerHTML = '<tr><td colspan="12" class="text-center py-8 text-red-500 font-medium"><i class="fa-solid fa-triangle-exclamation mr-2"></i>Error al cargar los datos. Verifique la carpeta /data/.</td></tr>';
                 });
         };
 
@@ -351,7 +380,7 @@ def generar_centro_descargas():
             } else {
                 filteredData = baseData.filter(item => {
                     if (!dateColumnName || !item[dateColumnName]) return true;
-                    const fechaVal = item[dateColumnName];
+                    const fechaVal = normalizarFechaISO(item[dateColumnName]);
                     
                     if (fechaInicio && fechaFin) {
                         return fechaVal >= fechaInicio && fechaVal <= fechaFin;
